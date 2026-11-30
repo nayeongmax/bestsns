@@ -188,11 +188,10 @@
     display: flex; align-items: stretch;
     background: #f1f3f4; border-top: 2px solid #e0e0e0;
     min-height: 34px; flex-shrink: 0;
-    overflow-x: auto; overflow-y: hidden;
+    overflow: hidden;
     user-select: none;
   }
-  .tab-bar::-webkit-scrollbar { height: 4px; }
-  .tab-bar::-webkit-scrollbar-thumb { background: #ccc; border-radius: 2px; }
+
 
   .tab-actions {
     display: flex; align-items: center; gap: 2px;
@@ -206,13 +205,28 @@
   }
   .tab-actions button:hover { background: #e8f0fe; }
 
-  .tabs-list { display: flex; align-items: stretch; }
+  .tabs-list {
+    display: flex; align-items: stretch; flex: 1; min-width: 0;
+    overflow-x: auto; overflow-y: hidden; min-height: 44px;
+  }
+  .tabs-list::-webkit-scrollbar { height: 12px; }
+  .tabs-list::-webkit-scrollbar-track { background: #e8eaed; }
+  .tabs-list::-webkit-scrollbar-thumb {
+    background: #9aa0a6; border: 2px solid #e8eaed; border-radius: 6px;
+  }
+  .tabs-list::-webkit-scrollbar-thumb:hover { background: #5f6368; }
+  .tab-scroll-button {
+    flex: 0 0 30px; border: 0; background: #f1f3f4;
+    color: #444; cursor: pointer; font-size: 18px;
+  }
+  .tab-scroll-button:hover { background: #e8f0fe; }
+  .tab-scroll-button:focus-visible { outline: 2px solid #1a73e8; outline-offset: -2px; }
 
   .tab {
     display: flex; align-items: center; gap: 4px;
     padding: 0 14px; border-right: 1px solid #ddd;
     cursor: pointer; white-space: nowrap; font-size: 12px;
-    color: #444; position: relative; min-width: 80px;
+    color: #444; position: relative; min-width: 80px; flex-shrink: 0;
     background: #f1f3f4; transition: background 0.1s;
   }
   .tab:hover { background: #e8eaed; }
@@ -343,7 +357,9 @@
     <button onclick="addTab()" title="새 탭 추가">+</button>
     <button onclick="copyTab()" title="현재 탭 복사">⧉</button>
   </div>
+  <button type="button" class="tab-scroll-button" onclick="scrollSheetTabs(-1)" aria-label="날짜 탭 왼쪽으로 이동" title="최신 날짜 방향으로 이동">‹</button>
   <div class="tabs-list" id="tabsList"></div>
+  <button type="button" class="tab-scroll-button" onclick="scrollSheetTabs(1)" aria-label="날짜 탭 오른쪽으로 이동" title="이전 날짜 방향으로 이동">›</button>
 </div>
 
 <script>
@@ -516,10 +532,39 @@ function collectCurrentTab() {
 // ═══════════════════════════════════════════════
 // 탭 바 렌더
 // ═══════════════════════════════════════════════
+// Display order only: leave saved tab IDs, contents and array order intact.
+function sheetTabsForDisplay(items) {
+  const dated = [];
+  const other = [];
+  items.forEach(tab => {
+    const match = String(tab.name).trim().match(/^(?:(\d{4})[./-])?(\d{1,2})[./-](\d{1,2})\s*일?$/);
+    if (match && +match[2] >= 1 && +match[2] <= 12 && +match[3] >= 1 && +match[3] <= 31) {
+      dated.push(tab);
+    } else {
+      other.push(tab);
+    }
+  });
+  // Date sheets are appended in creation order, including across New Year.
+  return dated.reverse().concat(other);
+}
+
+function scrollSheetTabs(direction) {
+  const list = document.getElementById('tabsList');
+  list.scrollBy({ left: direction * Math.max(160, list.clientWidth * 0.7), behavior: 'smooth' });
+}
+
+document.getElementById('tabsList').addEventListener('wheel', e => {
+  const list = e.currentTarget;
+  if (e.ctrlKey || e.target.isContentEditable || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? list.clientWidth : 1);
+  const next = Math.max(0, Math.min(list.scrollWidth - list.clientWidth, list.scrollLeft + delta));
+  if (next !== list.scrollLeft) { e.preventDefault(); list.scrollLeft = next; }
+}, { passive: false });
+
 function renderTabBar() {
   const list = document.getElementById('tabsList');
   list.innerHTML = '';
-  tabs.forEach(tab => {
+  sheetTabsForDisplay(tabs).forEach(tab => {
     const el = document.createElement('div');
     el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
     el.dataset.tabId = tab.id;
