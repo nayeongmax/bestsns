@@ -534,18 +534,19 @@ function collectCurrentTab() {
 // ═══════════════════════════════════════════════
 // Display order only: leave saved tab IDs, contents and array order intact.
 function sheetTabsForDisplay(items) {
-  const dated = [];
+  const samples = [];
   const other = [];
   items.forEach(tab => {
-    const match = String(tab.name).trim().match(/^(?:(\d{4})[./-])?(\d{1,2})[./-](\d{1,2})\s*일?$/);
-    if (match && +match[2] >= 1 && +match[2] <= 12 && +match[3] >= 1 && +match[3] <= 31) {
-      dated.push(tab);
+    // Keep the original sample pinned; copies remain ordinary working tabs.
+    if (/^샘플(?:\s*(?:시트|탭))?$/.test(String(tab.name).trim())) {
+      samples.push(tab);
     } else {
       other.push(tab);
     }
   });
-  // Date sheets are appended in creation order, including across New Year.
-  return dated.reverse().concat(other);
+  // Newly added/copied sheets appear immediately after the pinned samples.
+  // Only the display order changes, never the saved array or sheet contents.
+  return samples.concat(other.reverse());
 }
 
 function scrollSheetTabs(direction) {
@@ -631,6 +632,7 @@ function addTab() {
   tabs.push({ id, name, sections: [] });
   activeTabId = id;
   renderTabBar();
+  document.getElementById('tabsList').scrollLeft = 0;
   loadSections(tabs.find(t=>t.id===id).sections);
   saveAll();
   // 탭 추가 즉시 이름 편집 모드 진입 (엑셀처럼)
@@ -647,6 +649,7 @@ function copyTab() {
   tabs.push({ id, name, sections: JSON.parse(JSON.stringify(src.sections)) });
   activeTabId = id;
   renderTabBar();
+  document.getElementById('tabsList').scrollLeft = 0;
   loadSections(tabs.find(t=>t.id===id).sections);
   saveAll();
 }
