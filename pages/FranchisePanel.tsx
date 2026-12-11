@@ -171,6 +171,8 @@ interface CafeArticle {
   readCount: number;
   url: string;
   content?: string;
+  contentStatus?: string;
+  contentError?: string;
   comments: { content: string; writer: string; date: string }[];
 }
 
@@ -591,7 +593,7 @@ const CollectorTab: React.FC = () => {
             `[${accumulated.length + i + 1}] ${a.title}`,
             `${a.writer} · ${a.date}${pageTag}\n`
             + (noContent
-              ? '⚠️ 내용 없음 (이미지 전용 또는 보호된 글)'
+              ? `⚠️ ${a.contentError || '본문을 가져오지 못했습니다. 원문을 확인한 뒤 재수집해 주세요.'}`
               : `✅ 내용 ${rawBody.length}자: ${snippet}${rawBody.length > 150 ? '…' : ''}`),
           );
         });
