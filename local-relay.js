@@ -366,9 +366,30 @@ function stripHtml(html) {
     .trim();
 }
 
+
+// Empty HTML fields must not hide a populated text field.
+function articleBody(article) {
+  for (const key of ['contentHtml', 'content', 'contentText', 'bodyHtml', 'bodyText']) {
+    const raw = article?.[key];
+    if (typeof raw !== 'string') continue;
+    const text = stripHtml(raw).replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    if (text) return text;
+  }
+  return '';
+}
+
+function hasLoginCookie(cookie) {
+  return /(?:^|;\s*)NID_AUT=[^;]+/.test(cookie || '') && /(?:^|;\s*)NID_SES=[^;]+/.test(cookie || '');
+}
+
 async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
   // cookie는 handleScrape에서 이미 브라우저 세션 쿠키로 resolve된 값
   const effectiveCookie = cookie;
+  const attempts = [];
+  const recordFailure = (stage, status, data) => {
+    const error = data?.message?.error || data?.error || data;
+    attempts.push({ stage, status, code: String(error?.errorCode || error?.code || ''), message: String(error?.errorMessage || error?.msg || '').slice(0, 160) });
+  };
 
   // 방법 A: articleapi v2
   try {
@@ -378,12 +399,17 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
       'sec-fetch-site': 'same-site',
     });
     console.log(`  [articleapi] articleId=${articleId} HTTP ${status}${status !== 200 ? ' body앞100자: ' + body.slice(0,100).replace(/\n/g,' ') : ''}`);
+    if (status !== 200) {
+      let errorData = {}; try { errorData = JSON.parse(body); } catch {}
+      recordFailure('article-api', status, errorData);
+    }
     if (status === 200) {
       const j = JSON.parse(body);
+      recordFailure('article-api', status, j);
       const result = j?.result ?? j?.message?.result ?? j;
       const article = result?.article ?? result;
       const rawContent = article?.contentHtml ?? article?.content ?? article?.contentText ?? '';
-      const content = stripHtml(rawContent);
+      const content = articleBody(article);
       console.log(`  [상세] content길이=${content.length} 댓글=${(result?.comments?.items ?? result?.commentList ?? []).length}`);
       if (!content) {
         const keys = Object.keys(article || {}).join(', ');
@@ -427,7 +453,7 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
       if (content) return { content, comments };
       console.log(`  [articleapi] content 비어있음 — 다음 방법으로 폴백`);
     }
-  } catch(e) { console.log(`  [articleapi] articleId=${articleId} 실패: ${e.message}`); }
+  } catch(e) { recordFailure('article-api', 0, { errorMessage: e.message }); console.log(`  [articleapi] articleId=${articleId} 실패: ${e.message}`); }
 
   // 방법 A2: ca-fe API로 글 상세
   try {
@@ -439,7 +465,7 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
       const result2 = j2?.result ?? j2?.message?.result ?? j2;
       const article2 = result2?.article ?? result2;
       const rawContent2 = article2?.contentHtml ?? article2?.content ?? article2?.contentText ?? '';
-      const content2 = stripHtml(rawContent2);
+      const content2 = articleBody(article2);
       if (content2) {
         const cList2 = result2?.comments?.items ?? result2?.commentList ?? [];
         const comments2 = cList2.slice(0, maxComments).map(c => ({
@@ -513,7 +539,7 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
       console.log(`  [Playwright] 현재 URL: ${curUrl.slice(0, 100)}`);
       if (curUrl.includes('nidlogin') || curUrl.includes('/login') || curUrl.includes('naver.com/login')) {
         console.log(`  [Playwright] 로그인 페이지로 이동됨 — 쿠키 필요`);
-        return { content: '', comments: [] };
+        return { content: '', comments: [], contentStatus: 'login_required', contentError: '수집기 전용 브라우저에서 네이버 로그인이 필요합니다.' };
       }
 
       // API 인터셉트 대기 (최대 10초 — SPA 렌더링 여유)
@@ -524,10 +550,12 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
 
       // API 인터셉트 성공 시 내용 추출
       if (intercepted) {
-        const art = intercepted?.result?.article;
+        const interceptedResult = intercepted?.result ?? intercepted?.message?.result ?? intercepted;
+        recordFailure('browser-api', 200, intercepted);
+        const art = interceptedResult?.article ?? interceptedResult;
         const raw = art?.contentHtml || art?.content || art?.contentText || '';
-        content = stripHtml(raw);
-        const rawC = intercepted?.result?.comments?.items || [];
+        content = articleBody(art);
+        const rawC = interceptedResult?.comments?.items || [];
         comments = rawC.slice(0, maxComments).map(c => ({ content: (c.content || '').trim(), writer: c.writer?.nick || '', date: '' })).filter(c => c.content);
         console.log(`  [Playwright 인터셉트] content길이=${content.length} 댓글=${comments.length}`);
       }
@@ -556,7 +584,7 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
             const result = apiData.data?.result ?? apiData.data?.message?.result ?? apiData.data;
             const art = result?.article ?? result;
             const raw = art?.contentHtml ?? art?.content ?? art?.contentText ?? '';
-            content = stripHtml(raw);
+            content = articleBody(art);
             if (content) {
               const rawC = result?.comments?.items ?? [];
               comments = rawC.slice(0, maxComments).map(c => ({ content: (c.content || '').trim(), writer: c.writer?.nick || '', date: '' })).filter(c => c.content);
@@ -597,7 +625,7 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
                 const el = document.querySelector(sel);
                 if (el) {
                   const t = (el.innerText || el.textContent || '').trim();
-                  if (t.length > 10) return t;
+                  if (t.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()) return t;
                 }
               }
               return '';
@@ -654,9 +682,16 @@ async function fetchArticleDetail(cafeId, articleId, cookie, maxComments) {
     } finally {
       await page.close(); // 페이지만 닫고 영구 컨텍스트는 유지
     }
-  } catch(e) { console.log(`  [Playwright] 실패: ${e.message}`); }
+  } catch(e) { recordFailure('browser', 0, { errorMessage: e.message }); console.log(`  [Playwright] 실패: ${e.message}`); }
 
-  return { content: '', comments: [] };
+  return {
+    content: '', comments: [],
+    contentStatus: hasLoginCookie(effectiveCookie) ? 'fetch_failed' : 'session_required',
+    contentError: hasLoginCookie(effectiveCookie)
+      ? '본문 조회에 실패했습니다. 잠시 후 재수집해 주세요.'
+      : '본문 조회 실패: 수집기 전용 브라우저의 네이버 로그인을 확인해 주세요.',
+    contentDiagnostics: attempts,
+  };
 }
 
 // ── 방법 0: Playwright로 목록 페이지 직접 열기 (Python과 동일, 페이지 번호 정확) ─────
@@ -761,7 +796,8 @@ async function handleScrape(body) {
   if (!cafeId) return { statusCode: 400, body: { status: 'error', message: 'cafeId가 필요합니다.' } };
 
   // 수집 시작 전 브라우저 세션 쿠키를 한 번만 가져와서 모든 API 호출에 재사용
-  const effectiveCookie = await getNaverCookieStr() || naverCookie;
+  const browserCookie = await getNaverCookieStr();
+  const effectiveCookie = hasLoginCookie(browserCookie) ? browserCookie : (hasLoginCookie(naverCookie) ? naverCookie : browserCookie || naverCookie);
 
   // "HH:MM" 형식이면 시각만 비교하는 모드 (날짜 무관)
   const isTimeOnly = startDate && /^\d{2}:\d{2}(:\d{2})?$/.test(startDate.trim());
@@ -878,12 +914,15 @@ async function handleScrape(body) {
       ));
       for (let j = 0; j < batch.length; j++) {
         const { item, dateObj } = batch[j];
-        const { content, comments } = results[j];
+        const { content, comments, contentStatus, contentError, contentDiagnostics } = results[j];
         articles.push({
           no: articles.length + 1,
           articleId: item.articleId,
           title: item.title,
           content,
+          contentStatus: content ? 'ok' : (contentStatus || 'fetch_failed'),
+          ...(contentError ? { contentError } : {}),
+          ...(contentDiagnostics ? { contentDiagnostics } : {}),
           writer: item.writer,
           // 타임스탬프 있으면 날짜+시간 표시, 없으면 날짜만
           date: item.dateTimestamp ? fmtDateTime(new Date(item.dateTimestamp)) : (dateObj ? fmtDate(dateObj) : item.dateStr),
@@ -939,7 +978,7 @@ async function handleScrape(body) {
   const nextPageNum = articles.length > 0 && page > 1 ? page - 1 : 0;
   return {
     statusCode: 200,
-    body: { status: 'ok', articles, nextPage: nextPageNum, totalCollected: articles.length, method },
+    body: { status: 'ok', articles, nextPage: nextPageNum, totalCollected: articles.length, method, collectorVersion: '3.1-body-diagnostics', authenticatedSession: hasLoginCookie(effectiveCookie) },
   };
 }
 
@@ -989,3 +1028,4 @@ server.listen(PORT, '0.0.0.0', async () => {
     console.log(`[브라우저] 실행 실패: ${e.message}\n`);
   }
 });
+
